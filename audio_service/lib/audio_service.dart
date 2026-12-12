@@ -1116,7 +1116,9 @@ class AudioService {
       }
       try {
         await _platform.setQueue(SetQueueRequest(
-            queue: queue.map((item) => item._toMessage()).toList()));
+          queue: queue.map((item) => item._toMessage()).toList(),
+          queueTitle: _handler.queueTitle.nvalue,
+        ));
       } catch (e) {
         _asyncError.add(e);
       }
@@ -1234,7 +1236,12 @@ class AudioService {
   }
 
   static Future<void> _loadAllArtwork(List<MediaItem> queue) async {
+    final seenArtUris = <Uri>{};
     for (var mediaItem in queue) {
+      final artUri = mediaItem.artUri;
+      if (artUri == null || !seenArtUris.add(artUri)) {
+        continue;
+      }
       await _loadArtwork(mediaItem);
     }
   }
@@ -1243,7 +1250,9 @@ class AudioService {
     try {
       final artUri = mediaItem.artUri;
       if (artUri != null) {
-        if (artUri.scheme == 'file') {
+        if (artUri.scheme == 'content') {
+          return null;
+        } else if (artUri.scheme == 'file') {
           return artUri.toFilePath();
         } else {
           final headers = mediaItem.artHeaders;

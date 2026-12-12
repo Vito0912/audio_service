@@ -818,12 +818,14 @@ class SetStateRequest {
 
 class SetQueueRequest {
   final List<MediaItemMessage> queue;
+  final String? queueTitle;
 
   @literal
-  const SetQueueRequest({required this.queue});
+  const SetQueueRequest({required this.queue, this.queueTitle});
 
   Map<String, dynamic> toMap() => <String, dynamic>{
         'queue': queue.map((item) => item.toMap()).toList(),
+        if (queueTitle != null) 'queueTitle': queueTitle,
       };
 }
 

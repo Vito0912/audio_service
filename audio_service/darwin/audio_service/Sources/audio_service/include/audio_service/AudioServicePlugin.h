@@ -6,12 +6,17 @@
 #endif
 
 extern NSString * const AudioServiceChildrenChangedNotification;
+extern NSString * const AudioServiceQueueChangedNotification;
+extern NSString * const AudioServiceQueueIndexChangedNotification;
 
 @interface AudioServicePlugin : NSObject<FlutterPlugin>
 
 @property (readonly, nonatomic) FlutterMethodChannel *channel;
 
 + (id<FlutterBinaryMessenger>)binaryMessenger;
++ (NSArray *)currentQueue;
++ (NSString * _Nullable)currentQueueTitle;
++ (NSNumber * _Nullable)currentQueueIndex;
 
 @end
 

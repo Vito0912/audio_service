@@ -3,6 +3,8 @@
 #import <MediaPlayer/MediaPlayer.h>
 
 NSString * const AudioServiceChildrenChangedNotification = @"AudioServiceChildrenChangedNotification";
+NSString * const AudioServiceQueueChangedNotification = @"AudioServiceQueueChangedNotification";
+NSString * const AudioServiceQueueIndexChangedNotification = @"AudioServiceQueueIndexChangedNotification";
 
 // If you'd like to help, please see the TODO comments below, then open a
 // GitHub issue to announce your intention to work on a particular feature, and
@@ -31,6 +33,9 @@ static NSNumber *fastForwardInterval = nil;
 static NSNumber *rewindInterval = nil;
 static MPMediaItemArtwork* artwork = nil;
 static NSMutableDictionary *nowPlayingInfo = nil;
+static NSArray *currentQueue = nil;
+static NSString *currentQueueTitle = nil;
+static NSNumber *currentQueueIndex = nil;
 
 @implementation AudioServicePlugin {
     FlutterMethodChannel *_channel;
@@ -38,6 +43,18 @@ static NSMutableDictionary *nowPlayingInfo = nil;
 
 + (id<FlutterBinaryMessenger>)binaryMessenger {
     return _sharedMessenger;
+}
+
++ (NSArray *)currentQueue {
+    return currentQueue ?: @[];
+}
+
++ (NSString * _Nullable)currentQueueTitle {
+    return currentQueueTitle;
+}
+
++ (NSNumber * _Nullable)currentQueueIndex {
+    return currentQueueIndex;
 }
 
 + (void)registerWithRegistrar:(NSObject<FlutterPluginRegistrar>*)registrar {
@@ -185,6 +202,11 @@ static NSMutableDictionary *nowPlayingInfo = nil;
         repeatMode = stateMap[@"repeatMode"];
         shuffleMode = stateMap[@"shuffleMode"];
         updateTime = [NSNumber numberWithLongLong: msSinceEpoch];
+        id rawQueueIndex = stateMap[@"queueIndex"];
+        NSNumber *nextQueueIndex = (rawQueueIndex && rawQueueIndex != (id)[NSNull null]) ? rawQueueIndex : nil;
+        BOOL queueIndexChanged = (currentQueueIndex != nextQueueIndex) &&
+            !(currentQueueIndex && nextQueueIndex && [currentQueueIndex isEqualToNumber:nextQueueIndex]);
+        currentQueueIndex = nextQueueIndex;
         if (playing && !commandCenter) {
 #if TARGET_OS_IPHONE
             [AVAudioSession sharedInstance];
@@ -195,11 +217,42 @@ static NSMutableDictionary *nowPlayingInfo = nil;
         if (playing != oldPlaying ||
             speed.doubleValue != oldSpeed.doubleValue ||
             position.longLongValue != oldPosition.longLongValue ||
-            processingState != oldProcessingState) {
+            processingState != oldProcessingState ||
+            queueIndexChanged) {
             [self updateNowPlayingInfo];
+        }
+        if (queueIndexChanged) {
+            NSNumber *indexSnapshot = currentQueueIndex;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                NSDictionary *info = indexSnapshot ? @{@"queueIndex": indexSnapshot} : @{};
+                [[NSNotificationCenter defaultCenter]
+                    postNotificationName:AudioServiceQueueIndexChangedNotification
+                    object:nil
+                    userInfo:info];
+            });
         }
         result(@{});
     } else if ([@"setQueue" isEqualToString:call.method]) {
+        NSDictionary *args = (NSDictionary *)call.arguments;
+        NSArray *rawQueue = args[@"queue"];
+        id rawTitle = args[@"queueTitle"];
+        currentQueue = (rawQueue && rawQueue != (id)[NSNull null]) ? [rawQueue copy] : @[];
+        currentQueueTitle = (rawTitle && rawTitle != (id)[NSNull null] && [rawTitle isKindOfClass:[NSString class]])
+            ? [rawTitle copy]
+            : nil;
+        [self updateNowPlayingInfo];
+        NSArray *queueSnapshot = currentQueue;
+        NSString *titleSnapshot = currentQueueTitle;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSMutableDictionary *info = [NSMutableDictionary dictionaryWithObject:queueSnapshot forKey:@"queue"];
+            if (titleSnapshot) {
+                info[@"queueTitle"] = titleSnapshot;
+            }
+            [[NSNotificationCenter defaultCenter]
+                postNotificationName:AudioServiceQueueChangedNotification
+                object:nil
+                userInfo:info];
+        });
         result(@{});
     } else if ([@"setMediaItem" isEqualToString:call.method]) {
         NSDictionary *args = (NSDictionary *)call.arguments;
@@ -256,6 +309,15 @@ static NSMutableDictionary *nowPlayingInfo = nil;
         [MPNowPlayingInfoCenter defaultCenter].nowPlayingInfo = nil;
         processingState = ApsIdle;
         actionBits = 0;
+        currentQueue = @[];
+        currentQueueTitle = nil;
+        currentQueueIndex = nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [[NSNotificationCenter defaultCenter]
+                postNotificationName:AudioServiceQueueChangedNotification
+                object:nil
+                userInfo:@{@"queue": @[]}];
+        });
         [self updateControls];
         _controlsUpdated = NO;
         startResult = nil;
@@ -322,6 +384,13 @@ static NSMutableDictionary *nowPlayingInfo = nil;
     }
     if (@available(iOS 10.0, macOS 10.12.2, *)) {
         updated |= [self updateNowPlayingField:MPNowPlayingInfoPropertyIsLiveStream value:mediaItem[@"isLive"]];
+        if (currentQueue.count > 0 && currentQueueIndex != nil) {
+            updated |= [self updateNowPlayingField:MPNowPlayingInfoPropertyPlaybackQueueCount value:@(currentQueue.count)];
+            updated |= [self updateNowPlayingField:MPNowPlayingInfoPropertyPlaybackQueueIndex value:currentQueueIndex];
+        } else {
+            updated |= [self updateNowPlayingField:MPNowPlayingInfoPropertyPlaybackQueueCount value:nil];
+            updated |= [self updateNowPlayingField:MPNowPlayingInfoPropertyPlaybackQueueIndex value:nil];
+        }
     }
     if (updated || center.nowPlayingInfo == nil) {
         center.nowPlayingInfo = nowPlayingInfo;

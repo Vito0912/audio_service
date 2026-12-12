@@ -946,8 +946,11 @@ public class AudioServicePlugin implements FlutterPlugin, ActivityAware {
                     Executors.newSingleThreadExecutor().execute(() -> {
                         try {
                             @SuppressWarnings("unchecked") List<Map<?, ?>> rawQueue = (List<Map<?, ?>>) args.get("queue");
-                            List<MediaSessionCompat.QueueItem> queue = raw2queue(rawQueue);
-                            AudioService.instance.setQueue(queue);
+                            String queueTitle = (String) args.get("queueTitle");
+                            if (AudioService.instance != null) {
+                                List<MediaSessionCompat.QueueItem> queue = raw2queue(rawQueue);
+                                AudioService.instance.setQueue(queue, queueTitle);
+                            }
                             handler.post(() -> result.success(null));
                         } catch (Exception e) {
                             handler.post(() -> {

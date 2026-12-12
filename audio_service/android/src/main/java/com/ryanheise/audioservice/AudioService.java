@@ -278,7 +278,9 @@ public class AudioService extends MediaBrowserServiceCompat {
                     }
                 }
             }
-            artBitmapCache.put(artUriString, bitmap);
+            if (bitmap != null) {
+                artBitmapCache.put(artUriString, bitmap);
+            }
             return bitmap;
         } catch (Exception e) {
             e.printStackTrace();
@@ -875,8 +877,16 @@ public class AudioService extends MediaBrowserServiceCompat {
      * Gets called from background thread.
      */
     synchronized void setQueue(List<MediaSessionCompat.QueueItem> queue) {
+        setQueue(queue, null);
+    }
+
+    synchronized void setQueue(List<MediaSessionCompat.QueueItem> queue, String queueTitle) {
         AudioService.queue = queue;
+        if (mediaSession == null) {
+            return;
+        }
         mediaSession.setQueue(queue);
+        mediaSession.setQueueTitle(queueTitle != null && !queueTitle.isEmpty() ? queueTitle : null);
     }
 
     void playMediaItem(MediaDescriptionCompat description) {
@@ -921,14 +931,48 @@ public class AudioService extends MediaBrowserServiceCompat {
 
     private Uri buildCoversContentUri(String filePath) {
         try {
+            java.io.File source = new java.io.File(filePath);
+            if (!source.isFile() || source.length() <= 0) {
+                return null;
+            }
+            java.io.File sharedDir = new java.io.File(getCacheDir(), "shared_covers");
+            if (!sharedDir.isDirectory() && !sharedDir.mkdirs()) {
+                return null;
+            }
+            String keyInput = source.getCanonicalPath() + ":" + source.lastModified() + ":" + source.length();
+            java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] hashBytes = digest.digest(keyInput.getBytes("UTF-8"));
+            StringBuilder hex = new StringBuilder(hashBytes.length * 2);
+            for (byte b : hashBytes) {
+                hex.append(String.format(java.util.Locale.US, "%02x", b));
+            }
+            String name = hex.toString();
+            java.io.File destination = new java.io.File(sharedDir, name);
+            if (!destination.isFile()) {
+                java.io.File tempFile = java.io.File.createTempFile("cover_", ".tmp", sharedDir);
+                try (java.io.InputStream in = new java.io.FileInputStream(source);
+                     java.io.OutputStream out = new java.io.FileOutputStream(tempFile)) {
+                    byte[] buffer = new byte[16384];
+                    int read;
+                    while ((read = in.read(buffer)) != -1) {
+                        out.write(buffer, 0, read);
+                    }
+                    out.flush();
+                } catch (Exception copyError) {
+                    tempFile.delete();
+                    throw copyError;
+                }
+                if (!tempFile.renameTo(destination)) {
+                    tempFile.delete();
+                    if (!destination.isFile()) {
+                        return null;
+                    }
+                }
+            }
             String authority = getPackageName() + ".covers";
-            String fileUri = Uri.fromFile(new java.io.File(filePath)).toString();
-            String encoded = android.util.Base64.encodeToString(
-                    fileUri.getBytes("UTF-8"),
-                    android.util.Base64.URL_SAFE | android.util.Base64.NO_PADDING | android.util.Base64.NO_WRAP);
-            return Uri.parse("content://" + authority + "/" + encoded);
+            return Uri.parse("content://" + authority + "/local/" + name);
         } catch (Exception e) {
-            return Uri.fromFile(new java.io.File(filePath));
+            return null;
         }
     }
 
